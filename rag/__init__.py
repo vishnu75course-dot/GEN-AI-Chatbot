@@ -1,0 +1,60 @@
+"""UI-independent PDF processing and vector-storage services for Nexus AI."""
+
+from .document_loader import (
+    CorruptedPDFError,
+    DocumentProcessingError,
+    EmptyPDFError,
+    FileTooLargeError,
+    InvalidPDFError,
+    LoadedPDF,
+    PasswordProtectedPDFError,
+    ScannedPDFError,
+    load_pdf,
+    sanitize_filename,
+    validate_pdf_upload,
+)
+from .embeddings import EmbeddingConfigurationError, build_embeddings
+from .text_splitter import ChunkingError, build_text_splitter, split_documents
+from .vector_store import (
+    DuplicateDocumentError,
+    EmptyChunksError,
+    VectorStoreError,
+    chunk_id,
+    collection_name,
+    delete_document_chunks,
+    document_is_indexed,
+    get_index_stats,
+    get_indexed_documents,
+    get_vector_store,
+    index_document_chunks,
+)
+
+__all__ = [
+    "ChunkingError",
+    "CorruptedPDFError",
+    "DocumentProcessingError",
+    "DuplicateDocumentError",
+    "EmbeddingConfigurationError",
+    "EmptyChunksError",
+    "EmptyPDFError",
+    "FileTooLargeError",
+    "InvalidPDFError",
+    "LoadedPDF",
+    "PasswordProtectedPDFError",
+    "ScannedPDFError",
+    "VectorStoreError",
+    "build_embeddings",
+    "build_text_splitter",
+    "chunk_id",
+    "collection_name",
+    "delete_document_chunks",
+    "document_is_indexed",
+    "get_index_stats",
+    "get_indexed_documents",
+    "get_vector_store",
+    "index_document_chunks",
+    "load_pdf",
+    "sanitize_filename",
+    "split_documents",
+    "validate_pdf_upload",
+]

@@ -405,6 +405,22 @@ No new third-party packages were required: the project already depends on
 
 ---
 
+## Stage 7: Advanced RAG
+
+Stage 7 upgrades the retrieval and context-preparation pipeline while keeping the Stage 5 ChromaDB vector store and Stage 6 RAG chain intact:
+
+- **Metadata-aware retrieval (`rag/retriever.py`):** Supports filtering by one document (`{"source": name}`), multiple documents (`{"source": {"$in": [...]}}`), or a specific `page_number`, while safely handling chunks with incomplete metadata.
+- **Advanced chunking (`rag/text_splitter.py`):** Supports configurable `separators`, attaches deterministic `document_id` metadata, preserves `page`/`page_number`, and removes exact duplicate chunks during splitting.
+  - *How chunk size & overlap affect retrieval:* Smaller chunks (e.g., 400–600 chars) give pinpoint matching but can lose surrounding context; larger chunks (e.g., 1000–1500 chars) preserve full ideas but may dilute embedding specificity. Overlap (e.g., 150 chars) prevents sentences from being cut in half across chunk boundaries.
+  - *Safe re-indexing procedure:* Changing `CHUNK_SIZE` or `CHUNK_OVERLAP` in `.env` only affects newly uploaded PDFs. Existing ChromaDB collections are never auto-deleted. To re-index an existing PDF with new chunk settings, delete that document in the **Vector database** (or **Documents**) sidebar section and upload it again.
+- **Distance-based similarity threshold (`rag/retriever.py`):** ChromaDB returns **L2 distance** scores (lower = closer semantic match; `0.0` = exact match). Distance scores are **not** confidence percentages. When no chunk passes the configured threshold, Nexus AI raises `NoContextError` and shows a clear warning instead of guessing.
+- **Duplicate context removal & ranking (`rag/retriever.py`, `nexus/rag_chain.py`):** Removes exact/whitespace-normalized duplicate passages (keeping the lowest distance score and richest metadata), ranks chunks by ascending distance, applies `MAX_CONTEXT_CHARS` (`12,000`), and keeps citations aligned with the chunks actually sent to Gemini.
+- **Optional hybrid search (`rag/retriever.py`):** An opt-in sidebar toggle (**Hybrid search (semantic + keyword)**) combines ChromaDB semantic ranking with lightweight lexical overlap via Reciprocal Rank Fusion (RRF), improving exact-term/acronym/code lookups without extra dependencies.
+- **Retrieval Debug UI (`ui/chat.py`):** Each RAG answer includes a collapsed **Retrieval Debug** expander showing the query, document filter, Top-K, distance threshold, search mode, retrieved chunk count, distance scores, and excerpts (with API keys redacted).
+- **20-question RAG evaluation (`scripts/evaluate_rag.py`):** Offline benchmark comparing Stage 6 baseline vs Stage 7 across direct, multi-chunk, multi-PDF, irrelevant, ambiguous, no-evidence, duplicate, and metadata-filtered queries.
+
+---
+
 ## Roadmap
 
 - Web-search tool and a LangChain agent.
@@ -705,6 +721,22 @@ or replaced with fakes, so they are safe to run in CI without secrets.
 | `chromadb` install issues | Native build mismatch | Upgrade pip; use Python 3.11-3.13 |
 | PowerShell blocks venv | Execution policy | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` |
 | Stale data | Old local data | Delete `data/` and restart |
+
+---
+
+## Stage 7: Advanced RAG
+
+Stage 7 upgrades the retrieval and context-preparation pipeline while keeping the Stage 5 ChromaDB vector store and Stage 6 RAG chain intact:
+
+- **Metadata-aware retrieval (`rag/retriever.py`):** Supports filtering by one document (`{"source": name}`), multiple documents (`{"source": {"$in": [...]}}`), or a specific `page_number`, while safely handling chunks with incomplete metadata.
+- **Advanced chunking (`rag/text_splitter.py`):** Supports configurable `separators`, attaches deterministic `document_id` metadata, preserves `page`/`page_number`, and removes exact duplicate chunks during splitting.
+  - *How chunk size & overlap affect retrieval:* Smaller chunks (e.g., 400–600 chars) give pinpoint matching but can lose surrounding context; larger chunks (e.g., 1000–1500 chars) preserve full ideas but may dilute embedding specificity. Overlap (e.g., 150 chars) prevents sentences from being cut in half across chunk boundaries.
+  - *Safe re-indexing procedure:* Changing `CHUNK_SIZE` or `CHUNK_OVERLAP` in `.env` only affects newly uploaded PDFs. Existing ChromaDB collections are never auto-deleted. To re-index an existing PDF with new chunk settings, delete that document in the **Vector database** (or **Documents**) sidebar section and upload it again.
+- **Distance-based similarity threshold (`rag/retriever.py`):** ChromaDB returns **L2 distance** scores (lower = closer semantic match; `0.0` = exact match). Distance scores are **not** confidence percentages. When no chunk passes the configured threshold, Nexus AI raises `NoContextError` and shows a clear warning instead of guessing.
+- **Duplicate context removal & ranking (`rag/retriever.py`, `nexus/rag_chain.py`):** Removes exact/whitespace-normalized duplicate passages (keeping the lowest distance score and richest metadata), ranks chunks by ascending distance, applies `MAX_CONTEXT_CHARS` (`12,000`), and keeps citations aligned with the chunks actually sent to Gemini.
+- **Optional hybrid search (`rag/retriever.py`):** An opt-in sidebar toggle (**Hybrid search (semantic + keyword)**) combines ChromaDB semantic ranking with lightweight lexical overlap via Reciprocal Rank Fusion (RRF), improving exact-term/acronym/code lookups without extra dependencies.
+- **Retrieval Debug UI (`ui/chat.py`):** Each RAG answer includes a collapsed **Retrieval Debug** expander showing the query, document filter, Top-K, distance threshold, search mode, retrieved chunk count, distance scores, and excerpts (with API keys redacted).
+- **20-question RAG evaluation (`scripts/evaluate_rag.py`):** Offline benchmark comparing Stage 6 baseline vs Stage 7 across direct, multi-chunk, multi-PDF, irrelevant, ambiguous, no-evidence, duplicate, and metadata-filtered queries.
 
 ---
 

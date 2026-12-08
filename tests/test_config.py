@@ -100,3 +100,83 @@ def test_ensure_directories_creates_expected_paths(monkeypatch, tmp_path):
     assert data_dir.is_dir()
     assert upload_dir.is_dir()
     assert chroma_dir.is_dir()
+
+
+def test_settings_reads_local_environment_variables(monkeypatch):
+    monkeypatch.setenv("GOOGLE_API_KEY", "env-key-123")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-custom-env")
+    monkeypatch.setenv("GEMINI_TEMPERATURE", "0.75")
+    monkeypatch.setenv("CHUNK_SIZE", "800")
+    monkeypatch.setenv("RETRIEVER_K", "6")
+
+    settings = Settings()
+
+    assert settings.google_api_key == "env-key-123"
+    assert settings.default_model == "gemini-custom-env"
+    assert settings.temperature == 0.75
+    assert settings.chunk_size == 800
+    assert settings.retriever_k == 6
+
+
+def test_settings_falls_back_to_streamlit_secrets(monkeypatch):
+    import streamlit as st
+
+    for key in (
+        "GOOGLE_API_KEY",
+        "GEMINI_MODEL",
+        "GEMINI_TEMPERATURE",
+        "CHUNK_SIZE",
+        "RETRIEVER_K",
+        "MAX_UPLOAD_MB",
+    ):
+        monkeypatch.delenv(key, raising=False)
+
+    monkeypatch.setattr(
+        st,
+        "secrets",
+        {
+            "GOOGLE_API_KEY": "cloud-secret-key",
+            "GEMINI_MODEL": "gemini-cloud-model",
+            "GEMINI_TEMPERATURE": "0.25",
+            "CHUNK_SIZE": "1200",
+            "RETRIEVER_K": "5",
+            "MAX_UPLOAD_MB": "15",
+        },
+    )
+
+    settings = Settings()
+
+    assert settings.google_api_key == "cloud-secret-key"
+    assert settings.has_api_key is True
+    assert settings.default_model == "gemini-cloud-model"
+    assert settings.temperature == 0.25
+    assert settings.chunk_size == 1200
+    assert settings.retriever_k == 5
+    assert settings.max_upload_mb == 15
+
+
+def test_env_takes_precedence_over_streamlit_secrets(monkeypatch):
+    import streamlit as st
+
+    monkeypatch.setenv("GOOGLE_API_KEY", "local-env-key")
+    monkeypatch.setattr(st, "secrets", {"GOOGLE_API_KEY": "cloud-secret-key"})
+
+    settings = Settings()
+
+    assert settings.google_api_key == "local-env-key"
+
+
+def test_settings_handles_broken_streamlit_secrets_gracefully(monkeypatch):
+    import streamlit as st
+
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+
+    class BrokenSecrets:
+        def __contains__(self, _item):
+            raise FileNotFoundError("No secrets.toml")
+
+    monkeypatch.setattr(st, "secrets", BrokenSecrets())
+
+    settings = Settings()
+    assert settings.google_api_key == ""
+    assert settings.has_api_key is False

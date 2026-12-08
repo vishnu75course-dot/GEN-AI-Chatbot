@@ -110,6 +110,7 @@ def handle_chat_input(
     top_k: int | None = None,
     document_filter: str | None = None,
     similarity_threshold: float | None = None,
+    hybrid: bool = False,
 ) -> None:
     prompt = st.chat_input("Message Nexus AI...")
     if not prompt:
@@ -147,6 +148,7 @@ def handle_chat_input(
                     top_k=top_k,
                     document_filter=document_filter,
                     similarity_threshold=similarity_threshold,
+                    hybrid=hybrid,
                 )
             else:
                 _handle_general_chat(
@@ -211,6 +213,88 @@ def _handle_general_chat(
     copy_button(response)
 
 
+def build_retrieval_debug_data(
+    result: dict | None,
+    *,
+    query: str,
+    document_filter: str | None,
+    top_k: int,
+    similarity_threshold: float | None,
+    hybrid: bool = False,
+    settings: Settings | None = None,
+) -> dict:
+    """Build sanitized retrieval debugging data for the expandable UI panel."""
+    def _clean(text: str) -> str:
+        return _redact_api_key(text, settings) if settings is not None else text
+
+    chunks = (result or {}).get("retrieved_chunks", [])
+    sanitized_chunks = []
+    for chunk in chunks:
+        sanitized_chunks.append(
+            {
+                "source": _clean(str(chunk.get("source") or "unknown")),
+                "page": str(chunk.get("page") or "unknown"),
+                "score": chunk.get("score"),
+                "score_type": chunk.get("score_type", "distance"),
+                "excerpt": _clean(str(chunk.get("excerpt") or "")),
+            }
+        )
+
+    return {
+        "query": _clean(query),
+        "document_filter": document_filter or "All documents",
+        "top_k": top_k,
+        "similarity_threshold": (
+            f"<= {similarity_threshold:.2f} (distance)"
+            if similarity_threshold is not None
+            else "Disabled"
+        ),
+        "search_mode": "Hybrid (Semantic + Keyword)" if hybrid else "Semantic",
+        "chunk_count": len(sanitized_chunks),
+        "score_explanation": (
+            "ChromaDB returns L2 distance scores (lower = closer semantic match; "
+            "0.0 = exact match). These are distances, not confidence percentages."
+        ),
+        "chunks": sanitized_chunks,
+    }
+
+
+def _render_retrieval_debug(debug_data: dict) -> None:
+    """Render an expandable retrieval debugging section without cluttering chat."""
+    with st.expander("Retrieval Debug", expanded=False):
+        st.caption(debug_data["score_explanation"])
+        col1, col2 = st.columns(2)
+        with col1:
+            st.markdown(f"**Query:** {debug_data['query']}")
+            st.markdown(f"**Document filter:** {debug_data['document_filter']}")
+            st.markdown(f"**Search mode:** {debug_data['search_mode']}")
+        with col2:
+            st.markdown(f"**Top-K:** {debug_data['top_k']}")
+            st.markdown(
+                f"**Similarity threshold:** {debug_data['similarity_threshold']}"
+            )
+            st.markdown(f"**Retrieved chunks:** {debug_data['chunk_count']}")
+
+        if not debug_data["chunks"]:
+            st.caption("No chunks matched the active retrieval settings.")
+            return
+
+        st.divider()
+        for idx, chunk in enumerate(debug_data["chunks"], start=1):
+            score = chunk["score"]
+            score_label = (
+                f"{score:.4f} (distance)"
+                if isinstance(score, (int, float))
+                else "N/A (keyword match)"
+            )
+            st.caption(
+                f"[{idx}] {chunk['source']} | Page {chunk['page']} | Score: {score_label}"
+            )
+            st.text(chunk["excerpt"])
+            if idx < len(debug_data["chunks"]):
+                st.divider()
+
+
 def _handle_rag_query(
     db: ChatDatabase,
     settings: Settings,
@@ -225,65 +309,22 @@ def _handle_rag_query(
     top_k: int | None = None,
     document_filter: str | None = None,
     similarity_threshold: float | None = None,
+    hybrid: bool = False,
 ) -> None:
     """Handle a RAG (document-based) question-answering message."""
-    # Retrieve relevant chunks using the new retriever module
-    try:
-        documents = retrieve_chunks(
-            session_id,
-            settings,
-            question,
-            k=top_k or settings.retriever_k,
-            similarity_threshold=similarity_threshold,
-            document_filter=document_filter,
-        )
-    except NoRelevantDocumentsError:
-        documents = []
-    if not documents:
-        st.caption(
-            "No relevant passages found in the uploaded documents. "
-            "Answering without document context."
-        )
-        # Fall back to general chat
-        _handle_general_chat(
-            db,
-            settings,
-            session_id,
-            question,
-            model,
-            temperature,
-            personality,
-            difficulty,
-            response_language,
-            history,
-        )
-        return
+    effective_k = top_k or settings.retriever_k
 
-    # Build context string from retrieved chunks
-    context = format_context(documents)
-    sources = numeric_sources(documents)
-    citations = _build_citations(documents)
-
-    # Display retrieved context in an expander
-    with st.expander("Retrieved context", expanded=False):
-        st.caption(f"Retrieved {len(documents)} chunk(s)")
-        for i, doc in enumerate(documents, start=1):
-            source = doc.metadata.get("source", "unknown")
-            page = doc.metadata.get("page_number", doc.metadata.get("page", "unknown"))
-            st.caption(f"[{i}] {source} (page {page})")
-            st.text(doc.page_content[:500] + ("..." if len(doc.page_content) > 500 else ""))
-            st.divider()
-
-    # Generate answer using the RAG chain
+    # Generate answer using the Stage 7 RAG chain
     with st.spinner("Analyzing your documents..."):
         try:
             result = invoke_rag_chain(
                 session_id,
                 settings,
                 question,
-                k=top_k or settings.retriever_k,
+                k=effective_k,
                 similarity_threshold=similarity_threshold,
                 document_filter=document_filter,
+                hybrid=hybrid,
                 personality=personality,
                 difficulty=difficulty,
                 response_language=response_language,
@@ -305,13 +346,33 @@ def _handle_rag_query(
             )
         except NoContextError as exc:
             st.warning(str(exc))
-            # Still record the user message; no assistant message added
+            debug_data = build_retrieval_debug_data(
+                None,
+                query=question,
+                document_filter=document_filter,
+                top_k=effective_k,
+                similarity_threshold=similarity_threshold,
+                hybrid=hybrid,
+                settings=settings,
+            )
+            _render_retrieval_debug(debug_data)
             return
         except RAGChainError as exc:
             detail = _redact_api_key(str(exc), settings)
             db.log_error(session_id, f"RAG generation failed: {detail}")
             st.error(f"Could not generate an answer: {detail}")
             return
+
+    debug_data = build_retrieval_debug_data(
+        result,
+        query=question,
+        document_filter=document_filter,
+        top_k=effective_k,
+        similarity_threshold=similarity_threshold,
+        hybrid=hybrid,
+        settings=settings,
+    )
+    _render_retrieval_debug(debug_data)
 
     answer = result["answer"]
     usage = result.get("usage", {})

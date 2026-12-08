@@ -392,6 +392,14 @@ def _render_documents(
     )
     similarity_threshold_value = None if similarity_threshold >= 2.0 else similarity_threshold
 
+    hybrid_search = st.toggle(
+        "Hybrid search (semantic + keyword)",
+        value=False,
+        key=f"hybrid_{active}",
+        disabled=not has_documents,
+        help="Combine vector similarity with keyword matching for exact terms, IDs, or names.",
+    )
+
     rag_key = f"rag_{active}"
     if rag_key not in st.session_state:
         st.session_state[rag_key] = has_documents
@@ -412,6 +420,7 @@ def _render_documents(
         "top_k": top_k,
         "document_filter": document_filter,
         "similarity_threshold": similarity_threshold_value,
+        "hybrid": bool(hybrid_search and has_documents),
         "use_rag": use_rag,
     }
 

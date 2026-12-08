@@ -34,6 +34,7 @@ from rag.retriever import (
     NoRelevantDocumentsError,
     RetrieverError,
     retrieve_chunks,
+    retrieve_chunks_with_scores,
 )
 
 logger = logging.getLogger(__name__)
@@ -49,23 +50,34 @@ class NoContextError(RAGChainError):
     """No relevant document context was found for the question."""
 
 
-def _truncate_context(documents: list[Document], max_chars: int = MAX_CONTEXT_CHARS) -> str:
-    """Format retrieved chunks as context, truncating if too long."""
+def prepare_context_and_docs(
+    documents: list[Document], max_chars: int = MAX_CONTEXT_CHARS
+) -> tuple[str, list[Document]]:
+    """Format ranked chunks as context within ``max_chars``, returning included docs."""
     blocks: list[str] = []
+    included: list[Document] = []
     total = 0
     for index, doc in enumerate(documents, start=1):
-        source = doc.metadata.get("source", "unknown")
-        page = doc.metadata.get("page_number", doc.metadata.get("page", "unknown"))
+        meta = doc.metadata or {}
+        source = str(meta.get("source") or "unknown")
+        page = meta.get("page_number", meta.get("page", "unknown"))
         content = doc.page_content or ""
-        # Truncate individual chunk content if it would exceed max_chars
-        available = max_chars - total - len(f"[{index}] Source: {source} (page {page})\n")
+        header = f"[{index}] Source: {source} (page {page})\n"
+        available = max_chars - total - len(header)
         if available <= 0:
             break
         truncated_content = content[:available]
-        block = f"[{index}] Source: {source} (page {page})\n{truncated_content}"
+        block = f"{header}{truncated_content}"
         blocks.append(block)
+        included.append(doc)
         total += len(block)
-    return "\n\n".join(blocks)
+    return "\n\n".join(blocks), included
+
+
+def _truncate_context(documents: list[Document], max_chars: int = MAX_CONTEXT_CHARS) -> str:
+    """Format retrieved chunks as context, truncating if too long."""
+    context, _ = prepare_context_and_docs(documents, max_chars=max_chars)
+    return context
 
 
 def _build_citations(documents: list[Document]) -> list[dict[str, str]]:
@@ -79,8 +91,9 @@ def _build_citations(documents: list[Document]) -> list[dict[str, str]]:
     citations: list[dict[str, str]] = []
     seen: set[str] = set()
     for doc in documents:
-        source = str(doc.metadata.get("source", "unknown"))
-        page = doc.metadata.get("page_number", doc.metadata.get("page", "unknown"))
+        meta = doc.metadata or {}
+        source = str(meta.get("source") or "unknown")
+        page = meta.get("page_number", meta.get("page", "unknown"))
         key = f"{source}:{page}"
         if key in seen:
             continue
@@ -159,11 +172,15 @@ def invoke_rag_chain(
     *,
     k: int | None = None,
     similarity_threshold: float | None = None,
-    document_filter: str | None = None,
+    document_filter: Any | None = None,
+    page_number: int | None = None,
+    deduplicate: bool = True,
+    hybrid: bool = False,
+    max_context_chars: int = MAX_CONTEXT_CHARS,
     personality: str | None = None,
     difficulty: str | None = None,
     response_language: str | None = None,
-    history: list[dict[str, str]] | None = None,
+    history: list[Any] | None = None,
     vector_store: Any | None = None,
     llm: Any | None = None,
 ) -> dict[str, Any]:
@@ -199,15 +216,19 @@ def invoke_rag_chain(
     """
     from nexus.database import ChatDatabase
 
-    # Step 1: Retrieve relevant chunks
+    # Step 1: Retrieve relevant chunks with distance scores
+    effective_k = k if k is not None else settings.retriever_k
     try:
-        documents: list[Document] = retrieve_chunks(
+        scored_documents = retrieve_chunks_with_scores(
             session_id,
             settings,
             question,
-            k=k,
+            k=effective_k,
             similarity_threshold=similarity_threshold,
             document_filter=document_filter,
+            page_number=page_number,
+            deduplicate=deduplicate,
+            hybrid=hybrid,
             vector_store=vector_store,
         )
     except NoRelevantDocumentsError as exc:
@@ -216,12 +237,46 @@ def invoke_rag_chain(
             "Please try rephrasing your question or upload more documents."
         ) from exc
 
-    # Step 2: Build context string
-    context = _truncate_context(documents)
+    documents: list[Document] = [doc for doc, _ in scored_documents]
 
-    # Step 3: Build citations
-    citations = _build_citations(documents)
-    sources = list({str(doc.metadata.get("source", "unknown")) for doc in documents})
+    # Step 2: Build context string (respecting size limit) and aligned citations
+    context, included_docs = prepare_context_and_docs(
+        documents, max_chars=max_context_chars
+    )
+    if not included_docs:
+        included_docs = documents
+
+    # Step 3: Build citations and debug metadata for included chunks
+    citations = _build_citations(included_docs)
+    sources: list[str] = []
+    seen_sources: set[str] = set()
+    for doc in included_docs:
+        src = str((doc.metadata or {}).get("source") or "unknown")
+        if src not in seen_sources:
+            seen_sources.add(src)
+            sources.append(src)
+
+    included_set = {id(d) for d in included_docs}
+    retrieved_chunks: list[dict[str, Any]] = []
+    for doc, score in scored_documents:
+        if id(doc) not in included_set:
+            continue
+        meta = doc.metadata or {}
+        content = doc.page_content or ""
+        excerpt = content[:300].replace("\n", " ").strip()
+        if len(content) > 300:
+            excerpt += "..."
+        retrieved_chunks.append(
+            {
+                "source": str(meta.get("source") or "unknown"),
+                "page": str(meta.get("page_number", meta.get("page", "unknown"))),
+                "document_id": str(meta.get("document_id") or ""),
+                "score": score,
+                "score_type": "distance",
+                "excerpt": excerpt,
+                "content": content,
+            }
+        )
 
     # Step 4: Build LLM and chain
     if llm is None:
@@ -281,10 +336,21 @@ def invoke_rag_chain(
         "answer": answer_text,
         "sources": sources,
         "citations": citations,
-        "chunk_count": len(documents),
+        "chunk_count": len(included_docs),
         "context": context,
         "query": question,
         "usage": usage,
+        "retrieved_chunks": retrieved_chunks,
+        "debug_info": {
+            "query": question,
+            "document_filter": document_filter,
+            "top_k": effective_k,
+            "similarity_threshold": similarity_threshold,
+            "deduplicate": deduplicate,
+            "hybrid": hybrid,
+            "chunk_count": len(included_docs),
+            "score_type": "distance",
+        },
     }
 
 

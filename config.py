@@ -66,23 +66,58 @@ def normalize_model_id(
     return DEPRECATED_MODEL_ALIASES.get(candidate, candidate)
 
 
+def _streamlit_secret(name: str) -> str | None:
+    """Read an optional setting from Streamlit secrets without failing offline.
+
+    Returns ``None`` if Streamlit is unavailable, no ``secrets.toml`` exists,
+    or the key is missing/blank. Never logs or exposes secret values.
+    """
+    try:
+        import streamlit as st
+
+        secrets = getattr(st, "secrets", None)
+        if secrets is None:
+            return None
+        if name in secrets:
+            value = secrets[name]
+            if value is not None:
+                text = str(value).strip()
+                if text:
+                    return text
+    except Exception:  # noqa: BLE001
+        return None
+    return None
+
+
+def _resolve_raw_value(name: str) -> str | None:
+    """Resolve a raw config value from env vars (.env) first, then st.secrets."""
+    env_value = os.getenv(name)
+    if env_value is not None and env_value.strip():
+        return env_value.strip()
+    return _streamlit_secret(name)
+
+
 def _env_str(name: str, default: str) -> str:
-    value = os.getenv(name)
-    if value is None or not value.strip():
-        return default
-    return value.strip()
+    value = _resolve_raw_value(name)
+    return value if value is not None else default
 
 
 def _env_float(name: str, default: float) -> float:
+    value = _resolve_raw_value(name)
+    if value is None:
+        return default
     try:
-        return float(os.getenv(name, str(default)))
+        return float(value)
     except (TypeError, ValueError):
         return default
 
 
 def _env_int(name: str, default: int) -> int:
+    value = _resolve_raw_value(name)
+    if value is None:
+        return default
     try:
-        return int(os.getenv(name, str(default)))
+        return int(value)
     except (TypeError, ValueError):
         return default
 

@@ -40,7 +40,8 @@ if not settings.has_api_key:
     )
     st.code("GOOGLE_API_KEY=your_key_here", language="bash")
     st.caption(
-        "Your key is read from the local .env file and is excluded from git."
+        "Locally, your key is read from `.env` (excluded from git). "
+        "On Streamlit Community Cloud, add `GOOGLE_API_KEY` in App Settings -> Secrets."
     )
     if st.button("Reload after saving .env"):
         st.rerun()
@@ -69,4 +70,5 @@ handle_chat_input(
     similarity_threshold=ui_state.get("retrieval_config", {}).get(
         "similarity_threshold"
     ),
+    hybrid=ui_state.get("retrieval_config", {}).get("hybrid", False),
 )

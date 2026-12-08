@@ -1,0 +1,16 @@
+# --- Core application ---
+streamlit>=1.39,<2
+python-dotenv>=1.0
+pydantic>=2.7
+
+# --- LangChain / Gemini ---
+langchain>=0.3,<1
+langchain-core>=0.3.85,<1
+langchain-google-genai>=2.0
+langchain-text-splitters>=0.3
+langchain-community>=0.3
+
+# --- Vector storage / PDF stack ---
+langchain-chroma>=0.2
+chromadb>=0.5
+pypdf>=5.0
